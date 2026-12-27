@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var scanner: Job? = null
     private var scanGeneration = 0
     private lateinit var discovery: DeviceDiscovery
+    private lateinit var remoteController: AndroidTvController
     private var scanResult by mutableStateOf<ScanResult?>(null)
     private var scanning by mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         updates = UpdateRepository(this)
         discovery = DeviceDiscovery(this)
+        remoteController = AndroidTvController(this, lifecycleScope)
         irAvailable = getSystemService(ConsumerIrManager::class.java)?.hasIrEmitter() == true
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
@@ -50,7 +52,7 @@ class MainActivity : ComponentActivity() {
                 onSurface = Color(0xFFEEF3F9)
             )) {
                 Surface(Modifier.fillMaxSize()) {
-                    UniRemoteScreen(gate, irAvailable, scanResult, scanning, ::refresh, ::scanDevices)
+                    UniRemoteScreen(gate, irAvailable, scanResult, scanning, remoteController, ::refresh, ::scanDevices)
                 }
             }
         }
@@ -60,6 +62,7 @@ class MainActivity : ComponentActivity() {
         refresh()
     }
     override fun onStop() {
+        remoteController.stop()
         monitor?.cancel()
         scanGeneration++
         scanner?.cancel()
@@ -91,10 +94,12 @@ class MainActivity : ComponentActivity() {
         monitor = lifecycleScope.launch {
             // On every resume, refresh the verified policy before enabling controls.
             gate = Gate.Checking
+            remoteController.stop()
             while (isActive) {
                 gate = updates.check()
                 if (gate is Gate.Ready && scanResult == null && !scanning) scanDevices()
                 if (gate !is Gate.Ready) {
+                    remoteController.stop()
                     scanGeneration++
                     scanner?.cancel()
                     scanning = false
@@ -108,7 +113,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, scanning: Boolean,
-    retry: () -> Unit, scan: () -> Unit) {
+    remoteController: AndroidTvController, retry: () -> Unit, scan: () -> Unit) {
+    val remoteState by remoteController.ui.collectAsState()
     val context = LocalContext.current
     fun open(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -146,6 +152,7 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
             }
             is Gate.Ready -> {
                 Text(gate.note, style = MaterialTheme.typography.bodySmall)
+                TvRemotePanel(remoteState, remoteController)
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -167,7 +174,16 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
                                 Text(device.address, style = MaterialTheme.typography.bodySmall)
                                 Text(device.protocols.joinToString(" · ") { it.label }, color = MaterialTheme.colorScheme.primary)
                                 Text(device.evidence.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
-                                Text("Detected; pairing and controls not yet implemented", style = MaterialTheme.typography.bodySmall)
+                                if (remoteController.eligible(device)) {
+                                    Button(onClick = { remoteController.connect(device) }, enabled = remoteState is TvRemoteState.Idle,
+                                        modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (remoteController.isSaved(device)) "Connect saved Android TV"
+                                            else if (TvProtocol.ANDROID_REMOTE in device.protocols) "Pair Android TV"
+                                            else "Try Android TV pairing")
+                                    }
+                                    if (TvProtocol.ANDROID_REMOTE !in device.protocols)
+                                        Text("Cast discovered; Android TV remote support is unverified.", style = MaterialTheme.typography.bodySmall)
+                                } else Text("Remote-control protocol not supported yet.", style = MaterialTheme.typography.bodySmall)
                             }
                             OutlinedButton(onClick = {
                                 val report = buildString {

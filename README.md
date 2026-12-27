@@ -4,8 +4,10 @@ Universal Wi-Fi and infrared remote control for TVs and home appliances.
 By Jay Amiel Ajoc — [fb@geeameal.com](mailto:fb@geeameal.com).
 
 ## Development status
-**v0.1.1 discovery / development preview.** Not yet a functional TV or aircon remote.
+**v0.1.2 Android TV remote development preview.** Hardware pairing and actual command delivery must still be verified on a compatible TV.
 - Native Android UI (Kotlin + Jetpack Compose)
+- Android TV Remote v2: TV-displayed PIN pairing, per-install Android Keystore identity, pinned certificate for remote TLS, saved pairing and manual reconnect
+- Remote buttons for navigation, Home, Back, menu, playback, channels, power and volume where advertised
 - Automatic foreground Wi-Fi discovery using mDNS and SSDP; advertised services classified and merged by address
 - Local-only HTTPS UPnP device description reads from the advertising IP, no redirect following
 - Rescan and optional copyable scan report; no automatic upload
@@ -14,7 +16,7 @@ By Jay Amiel Ajoc — [fb@geeameal.com](mailto:fb@geeameal.com).
 - Separate development application ID and signed production build
 - CI debug APK and opt-in release automation
 
-Planned: TCL Android/Google TV pairing, Devant VIDAA pairing,
+Planned: confirm Android/Google TV compatibility on hardware, legitimate Devant VIDAA pairing,
 IR profiles for TVs and air conditioners, saved devices and additional platforms.
 
 ## Discovery testing
@@ -28,6 +30,23 @@ The scan report includes local IP addresses only if the user elects to copy it.
 Cleartext HTTP remains disabled. TVs that advertise only HTTP descriptors may appear by IP address,
 with the advertised service type as evidence, or may not be classifiable. HTTPS device description
 reads are limited to the on-link advertising IP and do not follow redirects. Updates remain HTTPS.
+
+## Android TV remote testing
+Select an Android TV Remote v2 advertisement, or explicitly try pairing a Google Cast
+candidate. Cast-only devices may not have Android TV Remote Service. UniRemote connects
+only to the selected private IPv4 address on the attached Wi-Fi/Ethernet network and
+only the standard pairing and remote ports. The initial pairing certificate is
+provisional until the TV-displayed code is verified and the TV acknowledges it.
+Remote sessions then require the pinned certificate. The app does not store the PIN
+or copy a vendor private credential. Closing/backgrounding the app disconnects the
+session. Reconnect from the device list without re-entering the PIN when the IP and
+certificate match; after a TV identity change, deliberately forget and re-pair.
+VIDAA Wi-Fi remote commands remain unimplemented; the app does not impersonate the
+vendor application or embed its credentials.
+
+Protocol references: [androidtvremote2](https://github.com/tronikos/androidtvremote2)
+(Apache-2.0) and [Google Polo pairing protocol](https://android.googlesource.com/platform/external/google-tv-pairing-protocol/).
+Original Kotlin implementation of the required protocol fields, not a copy of the mobile app.
 
 ## Build
 Open the project in Android Studio with JDK 17 and Android SDK 35. Use Gradle 8.9
