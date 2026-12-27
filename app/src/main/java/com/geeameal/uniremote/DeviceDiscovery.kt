@@ -42,6 +42,8 @@ class DeviceDiscovery(context: Context) {
         "roku:ecp",
         "urn:dial-multiscreen-org:service:dial:1",
         "urn:schemas-upnp-org:device:MediaRenderer:1",
+        "urn:schemas-upnp-org:service:RenderingControl:1",
+        "urn:schemas-upnp-org:service:AVTransport:1",
         "upnp:rootdevice"
     )
 
@@ -187,28 +189,26 @@ class DeviceDiscovery(context: Context) {
                     val first = group.first()
                     val description = readDescription(network, first)
                     val protocols = group.flatMap { DiscoveryClassifier.ssdp(it.headers, description) }.toSet()
-                    if (protocols.isEmpty()) null
-                    else DeviceObservation(first.address.hostAddress.orEmpty(),
+                    // Keep root/service descriptors from the same host, even when
+                    // this individual reply does not identify it as a television.
+                    DeviceObservation(first.address.hostAddress.orEmpty(),
                         description?.name?.takeIf { it.isNotBlank() }?.take(120) ?: first.address.hostAddress.orEmpty(),
                         protocols, group.map { "SSDP: ${it.headers["st"]?.take(160) ?: "UPnP"}" }.toSet(),
                         group.mapNotNull { safeLocation(it)?.let { u -> if (u.port != -1) u.port else if (u.scheme == "https") 443 else 80 } }.toSet(),
-                        if (description?.name?.isNotBlank() == true) 4 else 0)
+                        if (description?.name?.isNotBlank() == true) 4 else 0,
+                        group.mapNotNull { safeLocation(it)?.let(SsdpResponse::reportLocation) }.toSet())
                 }
             }
-        }.awaitAll().filterNotNull()
+        }.awaitAll()
         ScanResult(observations, if (replies.size >= 36) listOf("Many UPnP replies; the scan was capped.") else emptyList())
     }
 
     // Never follow a URL supplied by an advertisement to a different host, public IP,
     // hostname, credentials, or redirect. The sender was already checked as on-link.
-    private fun safeLocation(reply: Reply): URI? = runCatching {
-        val uri = URI(reply.headers["location"] ?: return null)
-        require(uri.scheme == "http" || uri.scheme == "https")
-        require(uri.host == reply.address.hostAddress)
-        require(uri.userInfo == null && uri.fragment == null)
-        require(uri.port == -1 || uri.port in 1..65535)
-        uri
-    }.getOrNull()
+    private fun safeLocation(reply: Reply): URI? {
+        if (!reply.address.isSiteLocalAddress && !reply.address.isLinkLocalAddress) return null
+        return SsdpResponse.safeLocation(reply.headers["location"], reply.address.hostAddress.orEmpty())
+    }
 
     private fun readDescription(network: Network, reply: Reply): DeviceDescription? = runCatching {
         val location = safeLocation(reply)?.takeIf { it.scheme == "https" } ?: return null

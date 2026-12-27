@@ -1,6 +1,7 @@
 package com.geeameal.uniremote
 
 import java.util.Locale
+import java.net.URI
 
 enum class TvProtocol(val label: String) {
     ANDROID_REMOTE("Android / Google TV remote"),
@@ -22,7 +23,8 @@ data class DeviceObservation(
     val protocols: Set<TvProtocol>,
     val evidence: Set<String>,
     val ports: Set<Int> = emptySet(),
-    val namePriority: Int = 0
+    val namePriority: Int = 0,
+    val descriptorLocations: Set<String> = emptySet()
 )
 
 data class ScanResult(val devices: List<DeviceObservation>, val notices: List<String> = emptyList())
@@ -68,6 +70,21 @@ object DiscoveryClassifier {
 data class DeviceDescription(val name: String, val manufacturer: String, val model: String, val deviceType: String)
 
 object SsdpResponse {
+    /** Accept only HTTP(S) descriptor URLs from the same numeric local peer. */
+    fun safeLocation(raw: String?, peerAddress: String): URI? = runCatching {
+        val uri = URI(raw ?: return null)
+        require(uri.scheme == "http" || uri.scheme == "https")
+        require(uri.host == peerAddress)
+        require(uri.userInfo == null && uri.fragment == null)
+        require(uri.port == -1 || uri.port in 1..65535)
+        require(uri.toASCIIString().length <= 1024)
+        uri
+    }.getOrNull()
+
+    /** Copy only the advertised endpoint. Queries can carry tokens; omit them. */
+    fun reportLocation(uri: URI): String = uri.toASCIIString().substringBefore('?') +
+        (if (uri.rawQuery != null) " (query omitted)" else "")
+
     fun parse(raw: String): Map<String, String> {
         val lines = raw.lineSequence().toList()
         if (!lines.firstOrNull().orEmpty().startsWith("HTTP/1.1 200", ignoreCase = true)) return emptyMap()
@@ -81,10 +98,12 @@ object SsdpResponse {
 }
 
 fun mergeObservations(input: List<DeviceObservation>): List<DeviceObservation> =
-    input.filter { it.protocols.isNotEmpty() }.groupBy { it.address }.values.map { observations ->
+    input.groupBy { it.address }.values.mapNotNull { observations ->
         val best = observations.maxBy { it.namePriority }
         val protocols = observations.flatMap { it.protocols }.toSet()
+        if (protocols.isEmpty()) return@mapNotNull null
         best.copy(protocols = if (protocols.size > 1) protocols - TvProtocol.UNKNOWN_TV else protocols,
             evidence = observations.flatMap { it.evidence }.toSet(),
-            ports = observations.flatMap { it.ports }.toSet())
+            ports = observations.flatMap { it.ports }.toSet(),
+            descriptorLocations = observations.flatMap { it.descriptorLocations }.toSet())
     }.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.address }))

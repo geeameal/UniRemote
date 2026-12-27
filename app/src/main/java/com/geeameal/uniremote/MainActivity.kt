@@ -174,6 +174,10 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
                                 Text(device.address, style = MaterialTheme.typography.bodySmall)
                                 Text(device.protocols.joinToString(" · ") { it.label }, color = MaterialTheme.colorScheme.primary)
                                 Text(device.evidence.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                                if (device.descriptorLocations.isNotEmpty()) {
+                                    Text("Advertised descriptor URLs are included in the scan report.",
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
                                 if (remoteController.eligible(device)) {
                                     Button(onClick = { remoteController.connect(device) }, enabled = remoteState is TvRemoteState.Idle,
                                         modifier = Modifier.fillMaxWidth()) {
@@ -191,7 +195,8 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
                                     result.devices.forEach { d ->
                                         appendLine("${d.name} | ${d.address} | ${d.protocols.joinToString { it.label }}")
                                         appendLine(d.evidence.joinToString(" | "))
-                                        if (d.ports.isNotEmpty()) appendLine("Advertised ports: ${d.ports.joinToString()}")
+                                        if (d.ports.isNotEmpty()) appendLine("Advertised ports: ${d.ports.sorted().joinToString()}")
+                                        d.descriptorLocations.sorted().forEach { appendLine("SSDP LOCATION: $it") }
                                     }
                                     result.notices.forEach { appendLine(it) }
                                 }
