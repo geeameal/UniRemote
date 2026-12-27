@@ -25,3 +25,22 @@ not prove a TV received the command. No claim of brand affiliation.
 
 Wi-Fi VIDAA remote authentication remains a separate task. IR profiles
 do not implement, bypass or substitute for network authentication.
+
+
+## Samsung A/C
+
+The Kotlin encoder uses documented Samsung A/C wire-format facts (112-bit climate
+and 168-bit extended frames; seven-byte sections; inverted bit-count checksum).
+Protocol reference: [IRremoteESP8266 Samsung protocol source](https://github.com/crankyoldgit/IRremoteESP8266/blob/master/src/ir_Samsung.cpp)
+and [field definitions](https://github.com/crankyoldgit/IRremoteESP8266/blob/master/src/ir_Samsung.h)
+by David Conran and contributors, published under LGPL 2.1. UniRemote uses its own
+Kotlin implementation of the wire format, not the C++ library or its code.
+Captured ON/OFF telegram values serve as interoperability test vectors.
+[Supported models](https://github.com/crankyoldgit/IRremoteESP8266/blob/master/SupportedProtocols.md)
+are reference compatibility candidates, not individually verified in UniRemote.
+
+The Samsung profile sends full requested settings, with separate explicit
+extended on/off controls, no heat mode (cooling-only testing), and no timers or
+special WindFree features. UI changes only adjust the requested settings;
+nothing transmits until the user taps a send/test button. No actual appliance
+state is inferred from sending a signal.

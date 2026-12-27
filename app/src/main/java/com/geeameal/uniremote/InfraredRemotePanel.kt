@@ -17,39 +17,67 @@ internal fun InfraredRemotePanel(hasIr: Boolean, store: InfraredRemoteStore) {
     val scope = rememberCoroutineScope()
     var selectedId by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
-    var profileId by remember { mutableStateOf(IrProfiles.all.first().id) }
-    var name by remember { mutableStateOf("Devant TV") }
+    var appliance by remember { mutableStateOf<IrAppliance?>(null) }
+    var brand by remember { mutableStateOf<String?>(null) }
+    var entry by remember { mutableStateOf<IrCatalogEntry?>(null) }
+    var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var testSent by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var rename by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf(false) }
     var draftName by remember { mutableStateOf("") }
+    var acDraft by remember { mutableStateOf(AcSettings()) }
     val selected = store.remotes.firstOrNull { it.id == selectedId }
-    val profile = if (selected != null) IrProfiles.find(selected.profileId) else IrProfiles.find(profileId)
 
-    fun send(profile: IrProfile, key: IrKey, testing: Boolean) {
-        val code = profile.codes[key] ?: return
+    fun transmit(frequency: Int, pattern: IntArray, label: String, testing: Boolean, afterSend: () -> Unit = {}) {
         if (busy || !hasIr) return
         busy = true
-        message = "Sending ${key.label}…"
+        message = "Sending ${label}…"
         scope.launch {
             try {
-                val error = sender.send(code)
+                val error = sender.sendPattern(frequency, pattern)
                 message = if (error != null) error else if (testing)
-                    "${key.label} signal sent. Did the TV respond?" else "${key.label} signal sent."
-                if (testing && error == null) testSent = true
+                    "${label} signal sent. Did the appliance respond?" else "${label} signal sent. Check the appliance."
+                if (error == null) {
+                    if (testing) testSent = true
+                    afterSend()
+                }
             } finally { busy = false }
         }
     }
 
+    fun sendTv(profile: IrProfile, key: IrKey, testing: Boolean) {
+        val code = profile.codes[key] ?: return
+        transmit(code.carrierHz, code.pattern(), key.label, testing)
+    }
+
+    fun sendAc(settings: AcSettings, extended: Boolean, off: Boolean, testing: Boolean, remoteId: String? = null) {
+        val data = if (off) SamsungAc.offState() else SamsungAc.onState(settings, extended)
+        val label = if (off) "Power off" else if (extended) "Power on" else "${settings.temperature}°C ${settings.mode.label}"
+        transmit(SamsungAc.FREQUENCY, SamsungAc.pattern(data), label, testing) {
+            if (remoteId != null && !off) store.saveAcSettings(remoteId, settings)
+        }
+    }
+
+    fun resetTest() { testSent = false; message = "" }
+    fun backFromModel() { entry = null; resetTest() }
+    fun startAdd() {
+        selectedId = null
+        adding = true
+        appliance = null
+        brand = null
+        entry = null
+        name = ""
+        acDraft = AcSettings()
+        resetTest()
+    }
     if (rename && selected != null) {
         AlertDialog(onDismissRequest = { rename = false }, title = { Text("Rename IR remote") },
             text = { OutlinedTextField(draftName, { draftName = it.take(DeviceNaming.MAX_LENGTH) },
                 singleLine = true, label = { Text("Device name") }) },
             confirmButton = { TextButton(enabled = DeviceNaming.normalize(draftName).isNotEmpty(), onClick = {
-                store.rename(selected.id, draftName)
-                rename = false
+                store.rename(selected.id, draftName); rename = false
             }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { rename = false }) { Text("Cancel") } })
     }
@@ -70,50 +98,96 @@ internal fun InfraredRemotePanel(hasIr: Boolean, store: InfraredRemoteStore) {
                 color = if (hasIr) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             if (!hasIr) {
                 Text("Use Wi-Fi discovery for network remotes.", style = MaterialTheme.typography.bodySmall)
-            } else if (adding && profile != null) {
-                Text("Add TV remote", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Choose a candidate, point the top of your phone at the TV and test one button. Keep the TV awake to test volume.", style = MaterialTheme.typography.bodySmall)
-                IrProfiles.all.forEach { candidate ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = profile.id == candidate.id, enabled = !busy, onClick = {
-                            profileId = candidate.id
-                            testSent = false
-                            message = ""
-                        })
-                        Column(Modifier.weight(1f)) {
-                            Text(candidate.label)
-                            Text(candidate.description, style = MaterialTheme.typography.bodySmall)
+            } else if (adding) {
+                val chosenType = appliance
+                val chosenBrand = brand
+                val chosenEntry = entry
+                when {
+                    chosenType == null -> {
+                        Text("Choose appliance", style = MaterialTheme.typography.titleMedium)
+                        IrAppliance.entries.forEach { type ->
+                            Button(onClick = { appliance = type }, modifier = Modifier.fillMaxWidth()) { Text(type.label) }
                         }
                     }
-                }
-                Button(onClick = { send(profile, IrKey.VOL_UP, true) }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()) { Text("Test volume +") }
-                OutlinedButton(onClick = { send(profile, IrKey.POWER, true) }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()) { Text("Test power") }
-                if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
-                if (testSent) {
-                    OutlinedTextField(value = name, onValueChange = { name = it.take(DeviceNaming.MAX_LENGTH) },
-                        singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = !busy && DeviceNaming.normalize(name).isNotEmpty(), onClick = {
-                        store.add(name, profile)?.let {
-                            selectedId = it.id
-                            adding = false
-                            message = ""
+                    chosenBrand == null -> {
+                        Text("${chosenType.label} • Choose brand", style = MaterialTheme.typography.titleMedium)
+                        IrCatalog.entries.filter { it.appliance == chosenType }.map { it.brand }.distinct().forEach { option ->
+                            Button(onClick = { brand = option }, modifier = Modifier.fillMaxWidth()) { Text(option) }
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("TV responded – save remote") }
-                    TextButton(enabled = !busy, onClick = {
-                        testSent = false; message = "No response confirmed. Try another profile or move closer."
-                    }) { Text("No response") }
+                        OutlinedButton(onClick = { appliance = null }, modifier = Modifier.fillMaxWidth()) { Text("Back") }
+                    }
+                    chosenEntry == null -> {
+                        Text("${chosenBrand} • Choose model or profile", style = MaterialTheme.typography.titleMedium)
+                        Text("Use the compatible or model-unknown option if your exact model is not listed.", style = MaterialTheme.typography.bodySmall)
+                        IrCatalog.entries.filter { it.appliance == chosenType && it.brand == chosenBrand }.forEach { option ->
+                            OutlinedButton(onClick = {
+                                entry = option
+                                name = "${option.brand} ${option.appliance.label}"
+                                acDraft = AcSettings()
+                                resetTest()
+                            }, modifier = Modifier.fillMaxWidth()) { Text(option.model) }
+                        }
+                        OutlinedButton(onClick = { brand = null; resetTest() }, modifier = Modifier.fillMaxWidth()) { Text("Back") }
+                    }
+                    else -> {
+                        Text("${chosenEntry.brand} • ${chosenEntry.model}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Point the top of your phone at the appliance.", style = MaterialTheme.typography.bodySmall)
+                        if (chosenEntry.appliance == IrAppliance.AC) {
+                            Text("With the AC already on, test a different temperature. This sends Cool + Auto fan + swing off; it does not cycle power.", style = MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                OutlinedButton(enabled = !busy && acDraft.temperature > 16, onClick = {
+                                    acDraft = acDraft.copy(temperature = acDraft.temperature - 1); resetTest()
+                                }) { Text("−") }
+                                Text("${acDraft.temperature}°C", style = MaterialTheme.typography.headlineSmall)
+                                OutlinedButton(enabled = !busy && acDraft.temperature < 30, onClick = {
+                                    acDraft = acDraft.copy(temperature = acDraft.temperature + 1); resetTest()
+                                }) { Text("+") }
+                            }
+                            Button(enabled = !busy, onClick = { sendAc(acDraft, false, false, true) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Test ${acDraft.temperature}°C")
+                            }
+                        } else {
+                            val tv = IrProfiles.find(chosenEntry.profileId)
+                            if (tv != null) {
+                                Button(onClick = { sendTv(tv, IrKey.VOL_UP, true) }, enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth()) { Text("Test volume +") }
+                                OutlinedButton(onClick = { sendTv(tv, IrKey.POWER, true) }, enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth()) { Text("Test power") }
+                            }
+                        }
+                        if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
+                        if (testSent) {
+                            OutlinedTextField(value = name, onValueChange = { name = it.take(DeviceNaming.MAX_LENGTH) },
+                                singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth())
+                            Button(enabled = !busy && DeviceNaming.normalize(name).isNotEmpty(), onClick = {
+                                store.add(name, chosenEntry, acDraft)?.let {
+                                    selectedId = it.id; adding = false; resetTest()
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Appliance responded – save remote") }
+                            TextButton(enabled = !busy, onClick = {
+                                testSent = false; message = "No response confirmed. Check aim, distance, or profile."
+                            }) { Text("No response") }
+                        }
+                        OutlinedButton(enabled = !busy, onClick = { backFromModel() }, modifier = Modifier.fillMaxWidth()) { Text("Change model") }
+                    }
                 }
-                OutlinedButton(enabled = !busy, onClick = { adding = false; testSent = false; message = "" },
+                OutlinedButton(enabled = !busy, onClick = { adding = false; resetTest() },
                     modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-            } else if (selected != null && profile != null) {
+            } else if (selected != null) {
                 Text(selected.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(profile.label, style = MaterialTheme.typography.bodySmall)
-                Text("Point the top of the phone at your TV. IR has no feedback from the appliance.", style = MaterialTheme.typography.bodySmall)
-                IrKeypad(profile, busy) { send(profile, it, false) }
+                Text(IrCatalog.label(selected.profileId), style = MaterialTheme.typography.bodySmall)
+                if (selected.profileId == SamsungAc.PROFILE_ID) {
+                    SamsungAcPanel(selected, busy, { settings, extended, off ->
+                        sendAc(settings, extended, off, false, selected.id)
+                    })
+                } else {
+                    IrProfiles.find(selected.profileId)?.let { tv ->
+                        Text("Point the top of the phone toward the TV.", style = MaterialTheme.typography.bodySmall)
+                        IrKeypad(tv, busy) { sendTv(tv, it, false) }
+                        Text("Extra buttons may differ between TV models.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
-                Text("Extra buttons may differ between TV models.", style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !busy, onClick = { draftName = selected.name; rename = true },
                         modifier = Modifier.weight(1f)) { Text("Rename") }
@@ -128,19 +202,64 @@ internal fun InfraredRemotePanel(hasIr: Boolean, store: InfraredRemoteStore) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text(remote.name, fontWeight = FontWeight.SemiBold)
-                            Text(IrProfiles.find(remote.profileId)?.label ?: "IR TV", style = MaterialTheme.typography.bodySmall)
+                            Text(IrCatalog.label(remote.profileId), style = MaterialTheme.typography.bodySmall)
                         }
                         TextButton(onClick = { selectedId = remote.id; message = "" }) { Text("Open") }
                     }
                 }
-                Button(enabled = store.remotes.size < 100, onClick = {
-                    adding = true; selectedId = null; profileId = IrProfiles.all.first().id
-                    name = "TV"; testSent = false; message = ""
-                }, modifier = Modifier.fillMaxWidth()) { Text("Add IR TV remote") }
-                Text("Air-conditioner profiles will be added separately.", style = MaterialTheme.typography.bodySmall)
+                Button(enabled = store.remotes.size < 100, onClick = { startAdd() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add appliance")
+                }
             }
         }
     }
+}
+
+@Composable
+private fun SamsungAcPanel(remote: SavedIrRemote, busy: Boolean, send: (AcSettings, Boolean, Boolean) -> Unit) {
+    var settings by remember(remote.id) { mutableStateOf(remote.settings) }
+    Text("Requested settings", style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        FilledTonalButton(enabled = !busy && settings.temperature > 16,
+            onClick = { settings = settings.copy(temperature = settings.temperature - 1) }) { Text("−") }
+        Text("${settings.temperature}°C", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        FilledTonalButton(enabled = !busy && settings.temperature < 30,
+            onClick = { settings = settings.copy(temperature = settings.temperature + 1) }) { Text("+") }
+    }
+    Text("Mode", style = MaterialTheme.typography.titleSmall)
+    AcMode.entries.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { mode ->
+                FilterChip(selected = mode == settings.mode, enabled = !busy,
+                    onClick = { settings = settings.copy(mode = mode) }, label = { Text(mode.label) }, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    if (settings.mode != AcMode.AUTO && settings.mode != AcMode.DRY) {
+        Text("Fan", style = MaterialTheme.typography.titleSmall)
+        AcFan.entries.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { fan ->
+                    FilterChip(selected = fan == settings.fan, enabled = !busy,
+                        onClick = { settings = settings.copy(fan = fan) }, label = { Text(fan.label) }, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    } else Text("Fan: automatic in this mode", style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Vertical swing", Modifier.weight(1f))
+        Switch(checked = settings.vertical, enabled = !busy, onCheckedChange = { settings = settings.copy(vertical = it) })
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Horizontal swing", Modifier.weight(1f))
+        Switch(checked = settings.horizontal, enabled = !busy, onCheckedChange = { settings = settings.copy(horizontal = it) })
+    }
+    Button(enabled = !busy, onClick = { send(settings, false, false) }, modifier = Modifier.fillMaxWidth()) { Text("Send settings to running AC") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = !busy, onClick = { send(settings, true, false) }, modifier = Modifier.weight(1f)) { Text("Power on") }
+        OutlinedButton(enabled = !busy, onClick = { send(settings, true, true) }, modifier = Modifier.weight(1f)) { Text("Power off") }
+    }
+    Text("The phone cannot read the actual AC state. Avoid rapid power cycling. Timer, WindFree and other special features are not implemented yet.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
