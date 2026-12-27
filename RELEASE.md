@@ -59,6 +59,23 @@ need the CLI session remaining on the phone.
    keep the same application ID, signing key and strictly increasing versionCode
    for in-place upgrades. Production remains a separate install with its own key.
 
+### In-app development updates (v0.1.6+)
+A successfully verified main-branch preview is published as a versioned GitHub
+prerelease tagged `dev-v<versionName>-b<versionCode>`. It contains the permanently
+signed `UniRemote-dev.apk` and a small `preview-update.json` with its size, checksum,
+package and build version. The workflow never overwrites a published version and
+never marks a preview as the latest stable release. Increase both version fields
+for each preview intended for distribution.
+
+The preview app checks for newer development prereleases, not stable releases.
+It downloads the APK only from the official repository and HTTPS GitHub asset
+hosts, verifies the size, SHA-256, package, version and installed signing identity,
+and opens Android's installer for user confirmation. Android may require the user
+to allow this app to install packages once. The app does not silently install
+or uninstall anything. Preview updates are optional; production enforcement below
+is unchanged. In-app update installation requires v0.1.6 or later, so install that
+first signed preview manually as an upgrade from v0.1.4/v0.1.5.
+
 ## Before the first public release
 Generate and store two permanent, separate signing identities locally. Do not paste
 private keys into chat, commit them, or share passwords publicly.

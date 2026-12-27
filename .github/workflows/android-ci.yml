@@ -54,9 +54,65 @@ jobs:
             echo "::error::Preview APK signing certificate changed; refusing to distribute."
             exit 1
           fi
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          version = dict(line.split("=", 1) for line in Path("version.properties").read_text().splitlines() if "=" in line)
+          apk = Path("dist/UniRemote-dev.apk")
+          policy = {
+              "schema": 1, "applicationId": "com.geeameal.uniremote.dev",
+              "channel": "development", "versionCode": int(version["versionCode"]),
+              "versionName": version["versionName"], "sizeBytes": apk.stat().st_size,
+              "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+          }
+          Path("dist/preview-update.json").write_text(json.dumps(policy, separators=(",", ":")) + "\n")
+          PY
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           name: UniRemote-development-preview
           path: dist/
           if-no-files-found: error
+
+  publish-preview:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: debug
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: uniremote-preview-publishing
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: UniRemote-development-preview
+          path: dist
+      - name: Publish a versioned development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CERT: ${{ vars.UNIREMOTE_DEV_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -er .versionName dist/preview-update.json)
+          code=$(jq -er .versionCode dist/preview-update.json)
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ && "$code" =~ ^[1-9][0-9]{0,8}$ ]]
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/certificate.txt)
+          test -n "$EXPECTED_CERT"
+          test "$EXPECTED_CERT" = "$actual"
+          test "$(sha256sum dist/UniRemote-dev.apk | cut -d ' ' -f 1)" = "$(jq -er .sha256 dist/preview-update.json)"
+          test "$(stat -c %s dist/UniRemote-dev.apk)" = "$(jq -er .sizeBytes dist/preview-update.json)"
+          tag="dev-v$version-b$code"
+          # Never overwrite an already distributed version. Docs-only commits may
+          # produce an Actions artifact, but only an incremented version ships.
+          if existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease 2>/dev/null); then
+            if [[ "$(jq -r .isDraft <<< "$existing")" == false && "$(jq -r .isPrerelease <<< "$existing")" == true ]]; then
+              echo "Preview $tag already published; preserving its original assets."
+              exit 0
+            fi
+            echo "::error::A conflicting draft or release exists for $tag. Review it before publishing."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" dist/UniRemote-dev.apk dist/preview-update.json dist/certificate.txt --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "UniRemote $version-dev" --notes "Development preview. Install only as an update to permanently signed UniRemote development builds. Hardware support is still under development."
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false

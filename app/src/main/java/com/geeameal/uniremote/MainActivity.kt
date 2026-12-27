@@ -1,8 +1,6 @@
 package com.geeameal.uniremote
 
 import android.content.Intent
-import android.content.ClipData
-import android.content.ClipboardManager
 import kotlinx.coroutines.CancellationException
 import android.hardware.ConsumerIrManager
 import android.net.Uri
@@ -93,7 +91,9 @@ class MainActivity : ComponentActivity() {
         monitor?.cancel()
         monitor = lifecycleScope.launch {
             // On every resume, refresh the verified policy before enabling controls.
-            gate = Gate.Checking
+            // Keep the preview UI alive when returning from Android's install-permission
+            // settings, so its verified download remains available for user confirmation.
+            if (!BuildConfig.DEBUG || gate !is Gate.Ready) gate = Gate.Checking
             remoteController.stop()
             while (isActive) {
                 gate = updates.check()
@@ -152,62 +152,9 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
             }
             is Gate.Ready -> {
                 Text(gate.note, style = MaterialTheme.typography.bodySmall)
+                DevicePicker(result, scanning, remoteState, remoteController, scan)
                 TvRemotePanel(remoteState, remoteController)
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Nearby devices", style = MaterialTheme.typography.titleLarge)
-                            Text(if (result == null) "" else "${result.devices.size} found", color = MaterialTheme.colorScheme.primary)
-                        }
-                        Button(onClick = scan, enabled = !scanning, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (scanning) "Scanning Wi-Fi…" else "Scan again")
-                        }
-                        if (scanning) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text("Searching for mDNS and SSDP services. Usually takes several seconds.")
-                        } else if (result != null) {
-                            if (result.devices.isEmpty()) Text("No compatible advertisements found. Turn on your TVs and check that both phone and TVs are on the same network.")
-                            result.notices.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFCF8F)) }
-                            result.devices.forEach { device ->
-                                HorizontalDivider()
-                                Text(device.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(device.address, style = MaterialTheme.typography.bodySmall)
-                                Text(device.protocols.joinToString(" · ") { it.label }, color = MaterialTheme.colorScheme.primary)
-                                Text(device.evidence.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
-                                if (device.descriptorLocations.isNotEmpty()) {
-                                    Text("Advertised descriptor URLs are included in the scan report.",
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                                if (remoteController.eligible(device)) {
-                                    Button(onClick = { remoteController.connect(device) }, enabled = remoteState is TvRemoteState.Idle,
-                                        modifier = Modifier.fillMaxWidth()) {
-                                        Text(if (remoteController.isSaved(device)) "Connect saved Android TV"
-                                            else if (TvProtocol.ANDROID_REMOTE in device.protocols) "Pair Android TV"
-                                            else "Try Android TV pairing")
-                                    }
-                                    if (TvProtocol.ANDROID_REMOTE !in device.protocols)
-                                        Text("Cast discovered; Android TV remote support is unverified.", style = MaterialTheme.typography.bodySmall)
-                                } else Text("Remote-control protocol not supported yet.", style = MaterialTheme.typography.bodySmall)
-                            }
-                            OutlinedButton(onClick = {
-                                val report = buildString {
-                                    appendLine("UniRemote ${BuildConfig.VERSION_NAME} • ${result.devices.size} devices")
-                                    result.devices.forEach { d ->
-                                        appendLine("${d.name} | ${d.address} | ${d.protocols.joinToString { it.label }}")
-                                        appendLine(d.evidence.joinToString(" | "))
-                                        if (d.ports.isNotEmpty()) appendLine("Advertised ports: ${d.ports.sorted().joinToString()}")
-                                        d.descriptorLocations.sorted().forEach { appendLine("SSDP LOCATION: $it") }
-                                    }
-                                    result.notices.forEach { appendLine(it) }
-                                }
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("UniRemote scan report", report))
-                                android.widget.Toast.makeText(context, "Scan report copied", android.widget.Toast.LENGTH_SHORT).show()
-                            }, modifier = Modifier.fillMaxWidth()) { Text("Copy scan report") }
-                            Text("A discovered service is not proof that remote controls are supported. Scan details stay on your phone unless you copy and share them.", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+                if (BuildConfig.DEBUG) PreviewUpdatePanel()
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Infrared", style = MaterialTheme.typography.titleLarge)
@@ -216,7 +163,7 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
                         Text("TV and air conditioner command profiles are not yet installed.")
                     }
                 }
-                OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("Check for updates") }
+                if (!BuildConfig.DEBUG) OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("Check for updates") }
             }
         }
         HorizontalDivider()
