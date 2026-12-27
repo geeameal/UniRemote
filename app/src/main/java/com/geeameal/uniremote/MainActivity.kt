@@ -1,13 +1,15 @@
 package com.geeameal.uniremote
 
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import kotlinx.coroutines.CancellationException
 import android.hardware.ConsumerIrManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,10 +32,16 @@ class MainActivity : ComponentActivity() {
     private var gate by mutableStateOf<Gate>(Gate.Checking)
     private var irAvailable by mutableStateOf(false)
     private var monitor: Job? = null
+    private var scanner: Job? = null
+    private var scanGeneration = 0
+    private lateinit var discovery: DeviceDiscovery
+    private var scanResult by mutableStateOf<ScanResult?>(null)
+    private var scanning by mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         updates = UpdateRepository(this)
+        discovery = DeviceDiscovery(this)
         irAvailable = getSystemService(ConsumerIrManager::class.java)?.hasIrEmitter() == true
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
@@ -42,7 +50,7 @@ class MainActivity : ComponentActivity() {
                 onSurface = Color(0xFFEEF3F9)
             )) {
                 Surface(Modifier.fillMaxSize()) {
-                    UniRemoteScreen(gate, irAvailable, ::refresh)
+                    UniRemoteScreen(gate, irAvailable, scanResult, scanning, ::refresh, ::scanDevices)
                 }
             }
         }
@@ -53,7 +61,30 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStop() {
         monitor?.cancel()
+        scanGeneration++
+        scanner?.cancel()
+        scanning = false
+        scanResult = null
         super.onStop()
+    }
+    private fun scanDevices() {
+        if (gate !is Gate.Ready || scanning) return
+        scanner?.cancel()
+        val generation = ++scanGeneration
+        scanning = true
+        scanResult = null
+        scanner = lifecycleScope.launch {
+            try {
+                val result = discovery.scan()
+                if (generation == scanGeneration) scanResult = result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (generation == scanGeneration) scanResult = ScanResult(emptyList(), listOf("Scan failed. Check Wi-Fi and try again."))
+            } finally {
+                if (generation == scanGeneration) scanning = false
+            }
+        }
     }
     private fun refresh() {
         monitor?.cancel()
@@ -62,6 +93,13 @@ class MainActivity : ComponentActivity() {
             gate = Gate.Checking
             while (isActive) {
                 gate = updates.check()
+                if (gate is Gate.Ready && scanResult == null && !scanning) scanDevices()
+                if (gate !is Gate.Ready) {
+                    scanGeneration++
+                    scanner?.cancel()
+                    scanning = false
+                    scanResult = null
+                }
                 delay(5 * 60 * 1000L)
             }
         }
@@ -69,7 +107,8 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, retry: () -> Unit) {
+private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, scanning: Boolean,
+    retry: () -> Unit, scan: () -> Unit) {
     val context = LocalContext.current
     fun open(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -109,9 +148,43 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, retry: () -> Unit) {
                 Text(gate.note, style = MaterialTheme.typography.bodySmall)
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Your devices", style = MaterialTheme.typography.titleLarge)
-                        Text("No paired devices yet.")
-                        Text("Wi-Fi device discovery and pairing will be enabled when the first TV protocol is implemented.", style = MaterialTheme.typography.bodyMedium)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Nearby devices", style = MaterialTheme.typography.titleLarge)
+                            Text(if (result == null) "" else "${result.devices.size} found", color = MaterialTheme.colorScheme.primary)
+                        }
+                        Button(onClick = scan, enabled = !scanning, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (scanning) "Scanning Wi-Fi…" else "Scan again")
+                        }
+                        if (scanning) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text("Searching for mDNS and SSDP services. Usually takes several seconds.")
+                        } else if (result != null) {
+                            if (result.devices.isEmpty()) Text("No compatible advertisements found. Turn on your TVs and check that both phone and TVs are on the same network.")
+                            result.notices.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFCF8F)) }
+                            result.devices.forEach { device ->
+                                HorizontalDivider()
+                                Text(device.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(device.address, style = MaterialTheme.typography.bodySmall)
+                                Text(device.protocols.joinToString(" · ") { it.label }, color = MaterialTheme.colorScheme.primary)
+                                Text(device.evidence.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                                Text("Detected; pairing and controls not yet implemented", style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedButton(onClick = {
+                                val report = buildString {
+                                    appendLine("UniRemote ${BuildConfig.VERSION_NAME} • ${result.devices.size} devices")
+                                    result.devices.forEach { d ->
+                                        appendLine("${d.name} | ${d.address} | ${d.protocols.joinToString { it.label }}")
+                                        appendLine(d.evidence.joinToString(" | "))
+                                        if (d.ports.isNotEmpty()) appendLine("Advertised ports: ${d.ports.joinToString()}")
+                                    }
+                                    result.notices.forEach { appendLine(it) }
+                                }
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("UniRemote scan report", report))
+                                android.widget.Toast.makeText(context, "Scan report copied", android.widget.Toast.LENGTH_SHORT).show()
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Copy scan report") }
+                            Text("A discovered service is not proof that remote controls are supported. Scan details stay on your phone unless you copy and share them.", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 ElevatedCard(Modifier.fillMaxWidth()) {
