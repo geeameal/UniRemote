@@ -11,7 +11,38 @@ repository variable and refuses to upload an APK if secrets are missing or the
 signer has changed. Local developer builds may still use the default Android debug
 key but cannot replace the distributed preview.
 
-One-time setup on your Windows PC (Java JDK 17 and GitHub CLI required):
+### Android phone (Termux)
+You can configure signing entirely on your own Android phone, without a laptop.
+Install Termux from its [F-Droid listing](https://f-droid.org/en/packages/com.termux/).
+In Termux, install the dependencies and authenticate the official GitHub CLI:
+```sh
+pkg update
+pkg install gh openssl curl coreutils
+gh auth login --hostname github.com --web --git-protocol https
+```
+Review [tools/setup-preview-signing.sh](tools/setup-preview-signing.sh), then:
+```sh
+curl -fsSL https://raw.githubusercontent.com/geeameal/UniRemote/main/tools/setup-preview-signing.sh -o setup-preview-signing.sh
+bash setup-preview-signing.sh
+```
+Choose and remember a private password. The script generates (or reuses) an
+encrypted PKCS12 key in `$HOME/UniRemoteSigning/uniremote-dev.p12`, stores the
+encrypted Actions secrets and public certificate fingerprint, and requests a CI
+build. It will refuse to silently change an existing signing identity.
+
+Before uninstalling Termux or resetting the phone, back up the encrypted key.
+For example, grant storage access with `termux-setup-storage` and copy it to a
+safe location (do not share it or its password):
+```sh
+cp -n "$HOME/UniRemoteSigning/uniremote-dev.p12" "$HOME/storage/downloads/uniremote-dev.p12"
+```
+Keep a secure backup away from the phone. The steps below about final uninstall,
+future in-place updates and separate production signing apply equally to Android.
+The CLI may store login credentials in the app's private storage when a system
+credential store is unavailable; use `gh auth logout` after the setup if you do not
+need the CLI session remaining on the phone.
+
+### Windows PC (Java JDK 17 and GitHub CLI required)
 1. Sign in with `gh auth login` as the repository owner.
 2. Download and review [tools/setup-preview-signing.ps1](tools/setup-preview-signing.ps1).
    Run it in PowerShell. It creates an encrypted PKCS12 keystore in your user profile
