@@ -4,7 +4,7 @@ Universal Wi-Fi and infrared remote control for TVs and home appliances.
 By Jay Amiel Ajoc — [fb@geeameal.com](mailto:fb@geeameal.com).
 
 ## Development status
-**v0.1.7 saved appliance names preview.** Hardware pairing and actual command delivery must still be verified on a compatible TV.
+**v0.1.8 infrared TV remote preview.** Candidate IR profiles and Wi-Fi pairing require hardware verification.
 - Native Android UI (Kotlin + Jetpack Compose)
 - Android TV Remote v2: TV-displayed PIN pairing, per-install TLS-compatible Android Keystore identity, TLS 1.2 compatibility retry, pinned certificate for remote TLS, saved pairing and manual reconnect
 - Remote buttons for navigation, Home, Back, menu, playback, channels, power and volume where advertised
@@ -14,14 +14,22 @@ By Jay Amiel Ajoc — [fb@geeameal.com](mailto:fb@geeameal.com).
 - Rename discovered TVs with a local custom name; restore the detected name at any time. Names use advertised stable UUIDs when available, otherwise the current IP address (which can be reassigned). Labels do not change TV settings or verify identity.
 - Selected-TV report with SSDP descriptor URLs and a read-only VIDAA service diagnostic
 - Rescan and optional copyable scan report; no automatic upload
-- Detects compatible phone infrared hardware
+- Infrared TV remote: one-tap 38 kHz NEC transmission, captured Devant/Hisense candidate profiles, test-and-save, multiple saved names, rename/remove, and local offline controls on compatible phones
 - Signed mandatory GitHub update policy with offline cache and rollback checks
 - Separate development application ID and signed production build
 - CI permanently signed preview APK, versioned prereleases, and verified in-app preview updates
 - Opt-in production release automation
 
 Planned: confirm Android/Google TV compatibility on hardware, legitimate Devant VIDAA pairing,
-IR profiles for TVs and air conditioners, saved devices and additional platforms.
+more IR profiles including air conditioners, saved Wi-Fi devices and additional platforms.
+
+## Infrared TV remote testing
+On a phone with an IR emitter, select **Add IR TV remote**, choose a candidate profile,
+point the top of the phone toward the television, and tap **Test volume +** or **Test power**.
+Save the remote only after the TV visibly responds. Saved IR remotes work independently
+of Wi-Fi discovery and can be renamed or removed. Extra buttons may differ between models.
+No signal is transmitted until a user presses a test or remote key. See [IR-SOURCES.md](IR-SOURCES.md)
+for source provenance, license, and compatibility limits. No AC profiles yet.
 
 ## Discovery testing
 Connect the phone and awake TVs to the same network; the phone may be connected by Wi-Fi

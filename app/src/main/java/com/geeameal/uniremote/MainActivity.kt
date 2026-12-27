@@ -2,7 +2,6 @@ package com.geeameal.uniremote
 
 import android.content.Intent
 import kotlinx.coroutines.CancellationException
-import android.hardware.ConsumerIrManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -37,14 +36,16 @@ class MainActivity : ComponentActivity() {
     private var scanResult by mutableStateOf<ScanResult?>(null)
     private var scanning by mutableStateOf(false)
     private lateinit var applianceNames: ApplianceNames
+    private lateinit var infraredRemotes: InfraredRemoteStore
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         updates = UpdateRepository(this)
         discovery = DeviceDiscovery(this)
         applianceNames = ApplianceNames(this)
+        infraredRemotes = InfraredRemoteStore(this)
         remoteController = AndroidTvController(this, lifecycleScope)
-        irAvailable = getSystemService(ConsumerIrManager::class.java)?.hasIrEmitter() == true
+        irAvailable = InfraredTransmitter(this).available
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF91C5FF), onPrimary = Color(0xFF06243D),
@@ -52,7 +53,7 @@ class MainActivity : ComponentActivity() {
                 onSurface = Color(0xFFEEF3F9)
             )) {
                 Surface(Modifier.fillMaxSize()) {
-                    UniRemoteScreen(gate, irAvailable, scanResult, scanning, remoteController, applianceNames, ::refresh, ::scanDevices)
+                    UniRemoteScreen(gate, irAvailable, scanResult, scanning, remoteController, applianceNames, infraredRemotes, ::refresh, ::scanDevices)
                 }
             }
         }
@@ -115,7 +116,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, scanning: Boolean,
-    remoteController: AndroidTvController, applianceNames: ApplianceNames, retry: () -> Unit, scan: () -> Unit) {
+    remoteController: AndroidTvController, applianceNames: ApplianceNames, infraredRemotes: InfraredRemoteStore, retry: () -> Unit, scan: () -> Unit) {
     val remoteState by remoteController.ui.collectAsState()
     val context = LocalContext.current
     fun open(url: String) {
@@ -154,17 +155,10 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
             }
             is Gate.Ready -> {
                 Text(gate.note, style = MaterialTheme.typography.bodySmall)
+                InfraredRemotePanel(hasIr, infraredRemotes)
                 DevicePicker(result, scanning, remoteState, remoteController, applianceNames, scan)
                 TvRemotePanel(remoteState, remoteController, applianceNames)
                 if (BuildConfig.DEBUG) PreviewUpdatePanel()
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Infrared", style = MaterialTheme.typography.titleLarge)
-                        Text(if (hasIr) "IR blaster detected" else "No compatible IR emitter detected",
-                            color = if (hasIr) Color(0xFF8CE2B1) else Color(0xFFFFCF8F))
-                        Text("TV and air conditioner command profiles are not yet installed.")
-                    }
-                }
                 if (!BuildConfig.DEBUG) OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("Check for updates") }
             }
         }
