@@ -36,11 +36,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var remoteController: AndroidTvController
     private var scanResult by mutableStateOf<ScanResult?>(null)
     private var scanning by mutableStateOf(false)
+    private lateinit var applianceNames: ApplianceNames
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         updates = UpdateRepository(this)
         discovery = DeviceDiscovery(this)
+        applianceNames = ApplianceNames(this)
         remoteController = AndroidTvController(this, lifecycleScope)
         irAvailable = getSystemService(ConsumerIrManager::class.java)?.hasIrEmitter() == true
         setContent {
@@ -50,7 +52,7 @@ class MainActivity : ComponentActivity() {
                 onSurface = Color(0xFFEEF3F9)
             )) {
                 Surface(Modifier.fillMaxSize()) {
-                    UniRemoteScreen(gate, irAvailable, scanResult, scanning, remoteController, ::refresh, ::scanDevices)
+                    UniRemoteScreen(gate, irAvailable, scanResult, scanning, remoteController, applianceNames, ::refresh, ::scanDevices)
                 }
             }
         }
@@ -113,7 +115,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, scanning: Boolean,
-    remoteController: AndroidTvController, retry: () -> Unit, scan: () -> Unit) {
+    remoteController: AndroidTvController, applianceNames: ApplianceNames, retry: () -> Unit, scan: () -> Unit) {
     val remoteState by remoteController.ui.collectAsState()
     val context = LocalContext.current
     fun open(url: String) {
@@ -152,8 +154,8 @@ private fun UniRemoteScreen(gate: Gate, hasIr: Boolean, result: ScanResult?, sca
             }
             is Gate.Ready -> {
                 Text(gate.note, style = MaterialTheme.typography.bodySmall)
-                DevicePicker(result, scanning, remoteState, remoteController, scan)
-                TvRemotePanel(remoteState, remoteController)
+                DevicePicker(result, scanning, remoteState, remoteController, applianceNames, scan)
+                TvRemotePanel(remoteState, remoteController, applianceNames)
                 if (BuildConfig.DEBUG) PreviewUpdatePanel()
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

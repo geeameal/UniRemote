@@ -26,11 +26,15 @@ internal fun deviceReport(device: DeviceObservation, probe: String? = null): Str
 @Composable
 internal fun DevicePicker(
     result: ScanResult?, scanning: Boolean, remoteState: TvRemoteState,
-    controller: AndroidTvController, scan: () -> Unit
+    controller: AndroidTvController, names: ApplianceNames, scan: () -> Unit
 ) {
     val context = LocalContext.current
     var selectedAddress by remember { mutableStateOf<String?>(null) }
     val selected = result?.devices?.firstOrNull { it.address == selectedAddress }
+    var renameTarget by remember { mutableStateOf<DeviceObservation?>(null) }
+    renameTarget?.let { device ->
+        RenameApplianceDialog(device, names, { renameTarget = null })
+    }
     fun copyReport(label: String, body: String) {
         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, body))
         Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
@@ -43,9 +47,11 @@ internal fun DevicePicker(
                     var probing by remember { mutableStateOf(false) }
                     val scope = rememberCoroutineScope()
                     Text("Selected TV", style = MaterialTheme.typography.titleMedium)
-                    Text(if (selected.name == selected.address) "TV at ${selected.address}" else selected.name,
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    if (selected.name != selected.address) Text(selected.address, style = MaterialTheme.typography.bodySmall)
+                    Text(names.display(selected), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(selected.address, style = MaterialTheme.typography.bodySmall)
+                    if (names.alias(selected) != null && selected.name != selected.address)
+                        Text("Detected as: ${selected.name}", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { renameTarget = selected }, contentPadding = PaddingValues(0.dp)) { Text("Rename device") }
                     Text(selected.protocols.joinToString(" · ") { it.label }, color = MaterialTheme.colorScheme.primary)
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
                         controller.stop()
@@ -105,9 +111,14 @@ internal fun DevicePicker(
                     result.notices.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFCF8F)) }
                     result.devices.forEach { device ->
                         HorizontalDivider()
-                        Text(if (device.name == device.address) "TV at ${device.address}" else device.name,
-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        if (device.name != device.address) Text(device.address, style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(names.display(device), Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { renameTarget = device }) { Text("Rename") }
+                        }
+                        Text(device.address, style = MaterialTheme.typography.bodySmall)
+                        if (names.alias(device) != null && device.name != device.address)
+                            Text("Detected as: ${device.name}", style = MaterialTheme.typography.bodySmall)
                         Text(device.protocols.joinToString(" · ") { it.label }, style = MaterialTheme.typography.bodySmall)
                         Button(onClick = { controller.stop(); selectedAddress = device.address },
                             modifier = Modifier.fillMaxWidth()) { Text("Select this TV") }
@@ -125,4 +136,32 @@ internal fun DevicePicker(
             }
         }
     }
+}
+
+@Composable
+private fun RenameApplianceDialog(device: DeviceObservation, names: ApplianceNames, dismiss: () -> Unit) {
+    var value by remember(device.address) { mutableStateOf(names.alias(device) ?: DeviceNaming.defaultName(device).take(DeviceNaming.MAX_LENGTH)) }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Rename device") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Enter a name such as Living room TV or Bedroom TV.")
+                OutlinedTextField(value = value,
+                    onValueChange = { value = it.filterNot { c -> c.isISOControl() }.take(DeviceNaming.MAX_LENGTH) },
+                    label = { Text("Device name") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Address: ${device.address}", style = MaterialTheme.typography.bodySmall)
+                if (device.identityKeys.isEmpty()) Text("This device did not advertise a stable ID. Its name is saved for the current IP address and may need resetting if the address is reassigned.", style = MaterialTheme.typography.bodySmall)
+                else Text("Saved on this phone. The name does not change the TV's own settings.", style = MaterialTheme.typography.bodySmall)
+                if (names.alias(device) != null) TextButton(onClick = { names.rename(device, ""); dismiss() }) {
+                    Text("Restore detected name")
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = DeviceNaming.normalize(value).isNotEmpty(), onClick = { names.rename(device, value); dismiss() }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
 }

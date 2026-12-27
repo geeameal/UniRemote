@@ -4,13 +4,14 @@ Universal Wi-Fi and infrared remote control for TVs and home appliances.
 By Jay Amiel Ajoc — [fb@geeameal.com](mailto:fb@geeameal.com).
 
 ## Development status
-**v0.1.6 TV selection and in-app development updates preview.** Hardware pairing and actual command delivery must still be verified on a compatible TV.
+**v0.1.7 saved appliance names preview.** Hardware pairing and actual command delivery must still be verified on a compatible TV.
 - Native Android UI (Kotlin + Jetpack Compose)
 - Android TV Remote v2: TV-displayed PIN pairing, per-install TLS-compatible Android Keystore identity, TLS 1.2 compatibility retry, pinned certificate for remote TLS, saved pairing and manual reconnect
 - Remote buttons for navigation, Home, Back, menu, playback, channels, power and volume where advertised
 - Automatic foreground Wi-Fi discovery using mDNS and SSDP; advertised services classified and merged by address
 - Local-only HTTPS UPnP device description reads from the advertising IP, no redirect following
 - Explicit TV selection, including discovered devices without a supported remote protocol
+- Rename discovered TVs with a local custom name; restore the detected name at any time. Names use advertised stable UUIDs when available, otherwise the current IP address (which can be reassigned). Labels do not change TV settings or verify identity.
 - Selected-TV report with SSDP descriptor URLs and a read-only VIDAA service diagnostic
 - Rescan and optional copyable scan report; no automatic upload
 - Detects compatible phone infrared hardware

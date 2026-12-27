@@ -139,7 +139,8 @@ class DeviceDiscovery(context: Context) {
                     val protocols = DiscoveryClassifier.mdns(type, name, attrs)
                     observations += DeviceObservation(address.hostAddress.orEmpty(), name.take(120), protocols,
                         setOf("mDNS: $type"), setOf(service.port).filter { it in 1..65535 }.toSet(),
-                        if (attrs.containsKey("fn")) 3 else 2)
+                        if (attrs.containsKey("fn")) 3 else 2,
+                        identityKeys = DiscoveryIdentity.cast(type, attrs["id"]))
                 }
             }
         } finally {
@@ -196,7 +197,8 @@ class DeviceDiscovery(context: Context) {
                         protocols, group.map { "SSDP: ${it.headers["st"]?.take(160) ?: "UPnP"}" }.toSet(),
                         group.mapNotNull { safeLocation(it)?.let { u -> if (u.port != -1) u.port else if (u.scheme == "https") 443 else 80 } }.toSet(),
                         if (description?.name?.isNotBlank() == true) 4 else 0,
-                        group.mapNotNull { safeLocation(it)?.let(SsdpResponse::reportLocation) }.toSet())
+                        group.mapNotNull { safeLocation(it)?.let(SsdpResponse::reportLocation) }.toSet(),
+                        group.flatMap { DiscoveryIdentity.ssdp(it.headers["usn"]) }.toSet())
                 }
             }
         }.awaitAll()

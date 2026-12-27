@@ -12,7 +12,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun TvRemotePanel(state: TvRemoteState, controller: AndroidTvController) {
+internal fun TvRemotePanel(state: TvRemoteState, controller: AndroidTvController, names: ApplianceNames) {
     if (state is TvRemoteState.Idle) return
     val context = LocalContext.current
     var pin by remember(state) { mutableStateOf("") }
@@ -25,7 +25,7 @@ fun TvRemotePanel(state: TvRemoteState, controller: AndroidTvController) {
     }
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(device.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(names.display(device), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(device.address, style = MaterialTheme.typography.bodySmall)
             when (state) {
                 is TvRemoteState.Connecting -> {

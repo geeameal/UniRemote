@@ -24,7 +24,8 @@ data class DeviceObservation(
     val evidence: Set<String>,
     val ports: Set<Int> = emptySet(),
     val namePriority: Int = 0,
-    val descriptorLocations: Set<String> = emptySet()
+    val descriptorLocations: Set<String> = emptySet(),
+    val identityKeys: Set<String> = emptySet()
 )
 
 data class ScanResult(val devices: List<DeviceObservation>, val notices: List<String> = emptyList())
@@ -105,5 +106,6 @@ fun mergeObservations(input: List<DeviceObservation>): List<DeviceObservation> =
         best.copy(protocols = if (protocols.size > 1) protocols - TvProtocol.UNKNOWN_TV else protocols,
             evidence = observations.flatMap { it.evidence }.toSet(),
             ports = observations.flatMap { it.ports }.toSet(),
-            descriptorLocations = observations.flatMap { it.descriptorLocations }.toSet())
+            descriptorLocations = observations.flatMap { it.descriptorLocations }.toSet(),
+            identityKeys = observations.flatMap { it.identityKeys }.toSet())
     }.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.address }))
