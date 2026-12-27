@@ -84,6 +84,15 @@ fun TvRemotePanel(state: TvRemoteState, controller: AndroidTvController) {
                 }
                 is TvRemoteState.Failed -> {
                     Text(state.note)
+                    if (state.diagnostic.isNotEmpty()) {
+                        Text(state.diagnostic, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = {
+                            context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
+                                android.content.ClipData.newPlainText("UniRemote connection diagnostic",
+                                    "UniRemote ${BuildConfig.VERSION_NAME}\\n${state.device.name}\\n${state.diagnostic}"))
+                            android.widget.Toast.makeText(context, "Diagnostic copied", android.widget.Toast.LENGTH_SHORT).show()
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Copy connection diagnostic") }
+                    }
                     Button(onClick = { controller.connect(device) }, modifier = Modifier.fillMaxWidth()) { Text("Retry connection") }
                     if (controller.isSaved(device)) OutlinedButton(onClick = { controller.forget(device) },
                         modifier = Modifier.fillMaxWidth()) { Text("Forget pairing") }

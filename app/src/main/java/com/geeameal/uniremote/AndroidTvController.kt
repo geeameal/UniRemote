@@ -17,7 +17,7 @@ sealed interface TvRemoteState {
     data class Connecting(val device: DeviceObservation, val stage: String) : TvRemoteState
     data class EnterPin(val device: DeviceObservation) : TvRemoteState
     data class Connected(val device: DeviceObservation, val features: Int, val note: String = "") : TvRemoteState
-    data class Failed(val device: DeviceObservation, val note: String) : TvRemoteState
+    data class Failed(val device: DeviceObservation, val note: String, val diagnostic: String = "") : TvRemoteState
 }
 
 class AndroidTvController(context: Context, private val scope: CoroutineScope) {
@@ -65,17 +65,22 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
         }
         job = scope.launch(Dispatchers.IO) {
             var owned: Closeable? = null
+            var stage = "Client identity"
             try {
                 val identity = TvIdentity.load()
                 var serverPin = saved.getString(device.address, null)
                 if (serverPin == null) {
+                    stage = "Pairing TLS (6467)"
                     val pairing = AndroidTvPairing(TvTls.open(app, device.address, identity, null, true), identity)
                     owned = pairing
                     install(pairing)
+                    stage = "Pairing protocol negotiation"
                     pairing.begin()
+                    stage = "Waiting for TV code"
                     publish(TvRemoteState.EnterPin(device))
                     val code = withTimeout(90_000L) { pinInput.await() }
                     publish(TvRemoteState.Connecting(device, "Verifying TV pairing code…"))
+                    stage = "Pairing code verification"
                     serverPin = pairing.complete(code)
                     // Persist only AFTER the TV acknowledges the visually confirmed secret.
                     ensureActive()
@@ -87,9 +92,11 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
                 }
                 val verifiedPin = checkNotNull(serverPin)
                 publish(TvRemoteState.Connecting(device, "Opening authenticated remote session…"))
+                stage = "Remote TLS (6466)"
                 val remote = AndroidTvRemote(TvTls.open(app, device.address, identity, verifiedPin, false))
                 owned = remote
                 install(remote)
+                stage = "Remote protocol negotiation or session"
                 coroutineScope {
                     val writer = launch(Dispatchers.IO) {
                         for (key in queue) remote.key(key)
@@ -107,7 +114,7 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
                 }
                 publish(TvRemoteState.Failed(device, "The TV disconnected. Reconnect to continue."))
             } catch (_: TimeoutCancellationException) {
-                publish(TvRemoteState.Failed(device, "Pairing code expired. Try pairing again."))
+                publish(TvRemoteState.Failed(device, "Pairing code expired. Try pairing again.", "Stage: $stage\nReason: pairing timeout"))
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 val note = when (e) {
@@ -117,7 +124,7 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
                     is IllegalArgumentException -> e.message ?: "Pairing or protocol verification failed."
                     else -> "Connection ended or pairing could not be completed. Try again."
                 }
-                publish(TvRemoteState.Failed(device, note))
+                publish(TvRemoteState.Failed(device, note, connectionDiagnostic(stage, e)))
             } finally {
                 owned?.let {
                     active.compareAndSet(it, null)
@@ -155,4 +162,45 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
         commands = null
         old?.close()
     }
+}
+
+
+// Safe, opt-in diagnostic. Never expose arbitrary peer text, a PIN, a private key,
+// certificates, tokens, or a full stack trace. Only classify known error patterns.
+internal fun connectionDiagnostic(stage: String, error: Throwable): String {
+    val causes = generateSequence(error) { it.cause }.take(6).toList()
+    val text = causes.joinToString(" ") { it.message.orEmpty() }.uppercase(java.util.Locale.ROOT)
+    val known = listOf(
+        "TV CERTIFICATE KEY TOO SMALL" to "TV RSA certificate below minimum key size",
+        "TV CERTIFICATE IS NOT RSA" to "Unsupported TV certificate key type",
+        "TV CERTIFICATE MISSING" to "TV did not present a certificate",
+        "TV IDENTITY CHANGED" to "Saved TV certificate mismatch",
+        "CERTIFICATE_EXPIRED" to "Certificate expired",
+        "CERTIFICATE EXPIRED" to "Certificate expired",
+        "CERTIFICATE_UNKNOWN" to "Peer reported unknown certificate",
+        "BAD_CERTIFICATE" to "Peer rejected certificate",
+        "UNKNOWN_CA" to "Peer reported unknown certificate issuer",
+        "CERTIFICATE_REQUIRED" to "Peer requires a client certificate",
+        "HANDSHAKE_FAILURE" to "TLS handshake failure",
+        "WRONG_VERSION_NUMBER" to "Unexpected TLS protocol response",
+        "PROTOCOL_VERSION" to "TLS protocol version rejected",
+        "NO_SHARED_CIPHER" to "No shared TLS cipher",
+        "KEYSTORE" to "Android Keystore operation failed",
+        "CONNECTION RESET" to "Peer reset connection",
+        "CONNECTION REFUSED" to "Remote service refused connection",
+        "CLOSED BY PEER" to "Peer closed connection",
+        "TIMED OUT" to "Connection or reply timed out"
+    )
+    val reason = known.firstOrNull { text.contains(it.first) }?.second
+        ?: when {
+            causes.any { it is java.security.cert.CertificateExpiredException } -> "Certificate expired"
+            causes.any { it is java.security.cert.CertificateNotYetValidException } -> "Certificate not yet valid"
+            causes.any { it is java.security.cert.CertificateException } -> "Certificate validation failed"
+            causes.any { it is java.security.SignatureException } -> "Client cryptographic signature failed"
+            causes.any { it is javax.net.ssl.SSLHandshakeException } -> "TLS handshake failed (unspecified alert)"
+            causes.any { it is javax.net.ssl.SSLException } -> "TLS protocol failure"
+            else -> "Other connection or protocol error"
+        }
+    val types = causes.joinToString(" → ") { it.javaClass.simpleName.take(60) }
+    return "Stage: $stage\nReason: $reason\nError types: $types"
 }
