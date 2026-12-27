@@ -36,7 +36,7 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
     fun isSaved(device: DeviceObservation) = saved.getString(device.address, null) != null
     fun forget(device: DeviceObservation) {
         stop()
-        saved.edit().remove(device.address).apply()
+        saved.edit().remove(device.address).remove("tls-v2:${device.address}").apply()
     }
 
     fun connect(device: DeviceObservation) {
@@ -67,8 +67,11 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
             var owned: Closeable? = null
             var stage = "Client identity"
             try {
-                val identity = TvIdentity.load()
                 var serverPin = saved.getString(device.address, null)
+                // Existing pairings retain their original identity. New pairings use
+                // the TLS-capable key alias; no paired TV is silently given a new key.
+                val legacyIdentity = serverPin != null && !saved.getBoolean("tls-v2:${device.address}", false)
+                val identity = TvIdentity.load(legacy = legacyIdentity)
                 if (serverPin == null) {
                     stage = "Pairing TLS (6467)"
                     val pairing = AndroidTvPairing(TvTls.open(app, device.address, identity, null, true), identity)
@@ -85,7 +88,8 @@ class AndroidTvController(context: Context, private val scope: CoroutineScope) {
                     // Persist only AFTER the TV acknowledges the visually confirmed secret.
                     ensureActive()
                     if (generation.get() != token) throw CancellationException("Connection replaced")
-                    check(saved.edit().putString(device.address, serverPin).commit()) { "Could not save verified TV identity" }
+                    check(saved.edit().putString(device.address, serverPin)
+                        .putBoolean("tls-v2:${device.address}", true).commit()) { "Could not save verified TV identity" }
                     active.compareAndSet(pairing, null)
                     pairing.close()
                     owned = null
@@ -202,5 +206,7 @@ internal fun connectionDiagnostic(stage: String, error: Throwable): String {
             else -> "Other connection or protocol error"
         }
     val types = causes.joinToString(" → ") { it.javaClass.simpleName.take(60) }
-    return "Stage: $stage\nReason: $reason\nError types: $types"
+    val attempts = if (error is TvTlsCompatibilityException)
+        "\nTLS attempts: default (1.2/1.3), then TLS 1.2 only" else ""
+    return "Stage: $stage\nReason: $reason\nError types: $types$attempts"
 }

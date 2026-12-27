@@ -4,9 +4,9 @@ Universal Wi-Fi and infrared remote control for TVs and home appliances.
 By Jay Amiel Ajoc — [fb@geeameal.com](mailto:fb@geeameal.com).
 
 ## Development status
-**v0.1.2 Android TV remote development preview.** Hardware pairing and actual command delivery must still be verified on a compatible TV.
+**v0.1.4 Android TV remote development preview.** Hardware pairing and actual command delivery must still be verified on a compatible TV.
 - Native Android UI (Kotlin + Jetpack Compose)
-- Android TV Remote v2: TV-displayed PIN pairing, per-install Android Keystore identity, pinned certificate for remote TLS, saved pairing and manual reconnect
+- Android TV Remote v2: TV-displayed PIN pairing, per-install TLS-compatible Android Keystore identity, TLS 1.2 compatibility retry, pinned certificate for remote TLS, saved pairing and manual reconnect
 - Remote buttons for navigation, Home, Back, menu, playback, channels, power and volume where advertised
 - Automatic foreground Wi-Fi discovery using mDNS and SSDP; advertised services classified and merged by address
 - Local-only HTTPS UPnP device description reads from the advertising IP, no redirect following
@@ -14,7 +14,7 @@ By Jay Amiel Ajoc — [fb@geeameal.com](mailto:fb@geeameal.com).
 - Detects compatible phone infrared hardware
 - Signed mandatory GitHub update policy with offline cache and rollback checks
 - Separate development application ID and signed production build
-- CI debug APK and opt-in release automation
+- CI permanently signed preview APK and opt-in release automation
 
 Planned: confirm Android/Google TV compatibility on hardware, legitimate Devant VIDAA pairing,
 IR profiles for TVs and air conditioners, saved devices and additional platforms.
@@ -52,7 +52,7 @@ Original Kotlin implementation of the required protocol fields, not a copy of th
 Open the project in Android Studio with JDK 17 and Android SDK 35. Use Gradle 8.9
 (`gradle wrapper --gradle-version 8.9` if you have Gradle installed; otherwise
 select an installed Gradle 8.9 distribution in Android Studio). The CI workflow
-also builds a debug preview for download under Actions artifacts.
+also builds a permanently signed debug preview for download under Actions artifacts once its signing secrets are configured (see [RELEASE.md](RELEASE.md)).
 
 ```sh
 gradle :app:testDebugUnitTest :app:assembleDebug

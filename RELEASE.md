@@ -2,8 +2,31 @@
 
 ## Development preview
 CI runs tests and builds an APK with package `com.geeameal.uniremote.dev`.
-It cannot replace the production APK. No production key is needed. The app displays
-that it is a development preview; production update enforcement is disabled.
+It cannot replace the production APK. The app displays that it is a development
+preview; production update enforcement is disabled.
+
+Starting with v0.1.4, CI distributes previews only when signed with the permanent,
+separate **development** keystore. It verifies the signer SHA-256 against the
+repository variable and refuses to upload an APK if secrets are missing or the
+signer has changed. Local developer builds may still use the default Android debug
+key but cannot replace the distributed preview.
+
+One-time setup on your Windows PC (Java JDK 17 and GitHub CLI required):
+1. Sign in with `gh auth login` as the repository owner.
+2. Download and review [tools/setup-preview-signing.ps1](tools/setup-preview-signing.ps1).
+   Run it in PowerShell. It creates an encrypted PKCS12 keystore in your user profile
+   (or reuses the existing one) and prompts for its password without echoing it.
+3. Back up the keystore and remember its password securely. The script sets
+   `UNIREMOTE_DEV_KEYSTORE_BASE64` and `UNIREMOTE_DEV_KEYSTORE_PASSWORD` as encrypted
+   Actions secrets, plus `UNIREMOTE_DEV_CERT_SHA256` as a public certificate
+   fingerprint variable. Never share the keystore or password, and do not rotate
+   these credentials just to build a new version.
+4. In GitHub Actions, open Android CI and run the workflow on main. Download
+   the artifact with the signed APK and certificate report.
+5. Existing v0.1.3-dev and earlier builds with temporary signing keys will need a
+   final uninstall before installing the new permanently signed preview. After that,
+   keep the same application ID, signing key and strictly increasing versionCode
+   for in-place upgrades. Production remains a separate install with its own key.
 
 ## Before the first public release
 Generate and store two permanent, separate signing identities locally. Do not paste

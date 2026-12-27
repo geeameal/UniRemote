@@ -20,6 +20,9 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
 import java.util.Date
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLProtocolException
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509KeyManager
@@ -57,15 +60,18 @@ internal object LocalTvEndpoint {
 
 internal class TvIdentity private constructor(val key: PrivateKey, val certificate: X509Certificate) {
     companion object {
-        private const val ALIAS = "uniremote-android-tv-client"
-        @Synchronized fun load(): TvIdentity {
+        private const val LEGACY_ALIAS = "uniremote-android-tv-client"
+        private const val TLS_ALIAS = "uniremote-android-tv-client-v2"
+        @Synchronized fun load(legacy: Boolean = false): TvIdentity {
+            val alias = if (legacy) LEGACY_ALIAS else TLS_ALIAS
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            if (!store.containsAlias(ALIAS)) {
+            if (!store.containsAlias(alias)) {
                 val now = System.currentTimeMillis()
                 KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore").apply {
-                    initialize(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+                    initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                         .setKeySize(2048)
-                        .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                        .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256,
+                            KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                         .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
                         .setCertificateSubject(X500Principal("CN=UniRemote"))
                         .setCertificateSerialNumber(BigInteger(64, SecureRandom()).add(BigInteger.ONE))
@@ -75,7 +81,7 @@ internal class TvIdentity private constructor(val key: PrivateKey, val certifica
                     generateKeyPair()
                 }
             }
-            return TvIdentity(store.getKey(ALIAS, null) as PrivateKey, store.getCertificate(ALIAS) as X509Certificate)
+            return TvIdentity(store.getKey(alias, null) as PrivateKey, store.getCertificate(alias) as X509Certificate)
         }
     }
 
@@ -109,25 +115,45 @@ internal class TvTls private constructor(val socket: SSLSocket, private val raw:
     companion object {
         fun open(context: Context, address: String, identity: TvIdentity, expectedPin: String?, pairing: Boolean): TvTls {
             require(pairing == (expectedPin == null))
+            try {
+                return openAttempt(context, address, identity, expectedPin, pairing, false)
+            } catch (first: SSLException) {
+                if (!canRetryTvTls(first)) throw first
+                try {
+                    return openAttempt(context, address, identity, expectedPin, pairing, true)
+                } catch (second: Exception) {
+                    throw TvTlsCompatibilityException(first, second)
+                }
+            }
+        }
+
+        private fun openAttempt(context: Context, address: String, identity: TvIdentity,
+            expectedPin: String?, pairing: Boolean, tls12Only: Boolean): TvTls {
             val port = if (pairing) 6467 else 6466
             val (network, ip) = LocalTvEndpoint.requireNetwork(context, address)
             // A TV normally uses a private/self-signed cert. No TV command is authorized
             // by the initial pairing handshake alone: the on-screen code must succeed.
             var provisional: X509Certificate? = null
+            var validationFailure: CertificateException? = null
             val trust = object : X509TrustManager {
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
                     throw CertificateException("Client certificate validation is not used here")
                 }
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                    val leaf = chain?.firstOrNull() ?: throw CertificateException("TV certificate missing")
-                    leaf.checkValidity()
-                    val rsa = leaf.publicKey as? RSAPublicKey ?: throw CertificateException("TV certificate is not RSA")
-                    if (rsa.modulus.bitLength() < 2048) throw CertificateException("TV certificate key too small")
-                    val actual = TvWire.fingerprint(leaf.encoded)
-                    if (expectedPin != null && !actual.equals(expectedPin, ignoreCase = true))
-                        throw CertificateException("TV identity changed; pair again deliberately")
-                    provisional = leaf
+                    try {
+                        val leaf = chain?.firstOrNull() ?: throw CertificateException("TV certificate missing")
+                        leaf.checkValidity()
+                        val rsa = leaf.publicKey as? RSAPublicKey ?: throw CertificateException("TV certificate is not RSA")
+                        if (rsa.modulus.bitLength() < 2048) throw CertificateException("TV certificate key too small")
+                        val actual = TvWire.fingerprint(leaf.encoded)
+                        if (expectedPin != null && !actual.equals(expectedPin, ignoreCase = true))
+                            throw CertificateException("TV identity changed; pair again deliberately")
+                        provisional = leaf
+                    } catch (e: CertificateException) {
+                        validationFailure = e
+                        throw e
+                    }
                 }
             }
             val tls = SSLContext.getInstance("TLS").apply {
@@ -139,16 +165,37 @@ internal class TvTls private constructor(val socket: SSLSocket, private val raw:
                 raw.connect(InetSocketAddress(ip, port), 3500)
                 raw.soTimeout = 7000
                 socket = tls.socketFactory.createSocket(raw, address, port, true) as SSLSocket
-                socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+                socket.enabledProtocols = socket.supportedProtocols.filter {
+                    it == "TLSv1.2" || (!tls12Only && it == "TLSv1.3")
+                }.toTypedArray()
                 socket.soTimeout = 7000
                 socket.startHandshake()
                 return TvTls(socket, raw, provisional ?: throw CertificateException("TV identity not verified by pairing context"))
             } catch (e: Exception) {
                 runCatching { raw.close() }
                 runCatching { socket?.close() }
+                // Never retry a failed certificate check, even if the TLS provider
+                // reports a generic handshake alert instead of preserving the cause.
+                validationFailure?.let { failure ->
+                    throw SSLHandshakeException("TV certificate validation failed").apply { initCause(failure) }
+                }
                 throw e
             }
         }
+    }
+}
+
+internal fun canRetryTvTls(error: SSLException): Boolean {
+    if (error !is SSLHandshakeException && error !is SSLProtocolException) return false
+    return generateSequence<Throwable>(error) { it.cause }.take(8)
+        .none { it is CertificateException || it is java.security.cert.CertPathValidatorException }
+}
+
+internal class TvTlsCompatibilityException(first: SSLException, second: Exception) :
+    SSLHandshakeException("TLS 1.2 compatibility retry failed") {
+    init {
+        initCause(second)
+        addSuppressed(first)
     }
 }
 

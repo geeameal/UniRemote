@@ -14,6 +14,8 @@ require(publicKey.isEmpty() || publicKey.matches(Regex("[A-Za-z0-9+/=]+"))) {
     "Update public key must be a single-line base64 DER public key."
 }
 val keystorePath = System.getenv("UNIREMOTE_KEYSTORE_PATH")
+val devKeystorePath = System.getenv("UNIREMOTE_DEV_KEYSTORE_PATH")
+val devKeystorePassword = System.getenv("UNIREMOTE_DEV_KEYSTORE_PASSWORD")
 android {
     namespace = "com.geeameal.uniremote"
     compileSdk = 35
@@ -26,6 +28,15 @@ android {
         buildConfigField("String", "UPDATE_KEY", "\"$publicKey\"")
     }
     signingConfigs {
+        if (!devKeystorePath.isNullOrBlank()) {
+            create("previewPublisher") {
+                storeFile = file(devKeystorePath)
+                storeType = "PKCS12"
+                storePassword = devKeystorePassword
+                keyAlias = "uniremote-dev"
+                keyPassword = devKeystorePassword
+            }
+        }
         if (!keystorePath.isNullOrBlank()) {
             create("publisher") {
                 storeFile = file(keystorePath)
@@ -37,6 +48,8 @@ android {
     }
     buildTypes {
         debug {
+            if (!devKeystorePath.isNullOrBlank())
+                signingConfig = signingConfigs.getByName("previewPublisher")
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
         }
@@ -53,6 +66,13 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 tasks.configureEach {
+    if (name == "preDebugBuild" && System.getenv("UNIREMOTE_REQUIRE_DEV_SIGNING") == "true") {
+        doFirst {
+            check(!devKeystorePath.isNullOrBlank() && !devKeystorePassword.isNullOrBlank()) {
+                "Permanent development signing must be configured for distributable previews."
+            }
+        }
+    }
     if (name == "preReleaseBuild") {
         doFirst {
             check(publicKey.isNotBlank()) { "Configure signing/update-public-key.txt first." }
